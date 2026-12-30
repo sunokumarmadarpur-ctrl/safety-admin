@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Family Safety 3D - ऑल-इन-वन एडमिन कंट्रोल पैनल</title>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #020617; color: #f8fafc; margin: 0; padding: 16px; min-height: 100vh; }
+
+    /* लॉगिन स्क्रीन */
+    #loginBox {
+      max-width: 380px; margin: 60px auto; background: #0f172a;
+      border: 1px solid #334155; border-radius: 14px; padding: 24px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+    }
+    #loginBox h2 { color: #38bdf8; text-align: center; margin: 0 0 6px; font-size: 20px; }
+    #loginBox p { color: #94a3b8; text-align: center; font-size: 12px; margin: 0 0 18px; }
+    input {
+      width: 100%; padding: 11px; border-radius: 9px; border: 1px solid #475569;
+      background: #020617; color: #fff; font-size: 14px; margin-bottom: 10px;
+    }
+    .btn-primary {
+      width: 100%; padding: 11px; border-radius: 9px; border: none;
+      background: #10b981; color: #022c22; font-weight: 700; font-size: 14px; cursor: pointer;
+    }
+    .err { color: #ef4444; font-size: 12px; text-align: center; margin-top: 8px; }
+
+    /* मेन पैनल */
+    #adminApp { display: none; max-width: 600px; margin: 0 auto; }
+    .top-bar {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 16px; padding-bottom: 10px; border-bottom: 1px solid #1e293b;
+    }
+    .top-bar h2 { color: #38bdf8; margin: 0; font-size: 18px; }
+    .btn-logout {
+      background: #ef4444; color: #fff; border: none; border-radius: 8px;
+      padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+
+    /* फोन कार्ड */
+    .device-card {
+      background: #0f172a; border: 1px solid #334155; border-radius: 14px;
+      margin-bottom: 14px; overflow: hidden; box-shadow: 0 6px 18px rgba(0,0,0,0.4);
+    }
+    .device-header {
+      padding: 14px 16px; display: flex; justify-content: space-between; align-items: center;
+      cursor: pointer; background: #1e293b;
+    }
+    .device-header:active { background: #334155; }
+    .device-name { font-size: 16px; font-weight: 700; color: #f8fafc; }
+    .device-sub { font-size: 11px; color: #94a3b8; margin-top: 3px; }
+    .badge-row { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+    .badge {
+      font-size: 10px; padding: 2px 8px; border-radius: 99px; font-weight: 600;
+    }
+    .badge-online { background: #064e3b; color: #6ee7b7; }
+    .badge-bat { background: #1e3a8a; color: #93c5fd; }
+    .badge-posture { background: #3b0764; color: #e9d5ff; }
+    .arrow { font-size: 13px; color: #38bdf8; font-weight: 700; }
+
+    .device-menu { display: none; padding: 16px; border-top: 1px solid #334155; }
+    .device-card.open .device-menu { display: block; }
+
+    /* क्विक एक्शन बटन */
+    .action-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px;
+    }
+    .btn-action {
+      padding: 10px; border-radius: 10px; border: none; font-size: 12px;
+      font-weight: 700; cursor: pointer; text-align: center; text-decoration: none;
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    .btn-report { background: linear-gradient(90deg,#0284c7,#2563eb); color: #fff; }
+    .btn-map { background: linear-gradient(90deg,#059669,#10b981); color: #fff; }
+    .btn-map.disabled { background: #334155; color: #94a3b8; pointer-events: none; }
+
+    .section-box {
+      background: #020617; border: 1px solid #1e293b; border-radius: 10px;
+      padding: 12px; margin-bottom: 12px;
+    }
+    .section-title { font-size: 12px; color: #38bdf8; font-weight: 700; margin-bottom: 8px; }
+    .email-chip {
+      display: flex; justify-content: space-between; align-items: center;
+      background: #0f172a; padding: 7px 10px; border-radius: 8px;
+      margin-bottom: 6px; font-size: 12px; border: 1px solid #334155;
+    }
+    .del-btn {
+      background: #ef4444; color: #fff; border: none; border-radius: 6px;
+      padding: 4px 8px; font-size: 11px; cursor: pointer;
+    }
+    .add-row { display: flex; gap: 6px; margin-top: 8px; }
+    .add-row input { margin-bottom: 0; flex: 1; padding: 9px; font-size: 13px; }
+    .add-btn {
+      padding: 0 14px; border-radius: 9px; border: none;
+      background: #0284c7; color: #fff; font-weight: 700; font-size: 13px; cursor: pointer;
+    }
+    .alert-item {
+      font-size: 12px; padding: 7px 9px; border-radius: 7px; margin-bottom: 6px;
+      background: #1e293b; border-left: 3px solid #f87171; color: #fecaca;
+    }
+    .alert-item.otp { border-left-color: #facc15; color: #fef08a; }
+    .alert-item.unlock { border-left-color: #34d399; color: #a7f3d0; }
+    .msg { font-size: 12px; margin-top: 6px; color: #10b981; font-weight: 600; }
+  </style>
+</head>
+<body>
+
+  <!-- 1. लॉगिन बॉक्स -->
+  <div id="loginBox">
+    <h2>प्राइवेट एडमिन लॉगिन</h2>
+    <p>Family Safety 3D ऑल-इन-वन कंट्रोल पैनल</p>
+    <input type="email" id="loginEmail" placeholder="आपका एडमिन ईमेल" />
+    <input type="password" id="loginPass" placeholder="पासवर्ड" />
+    <button class="btn-primary" onclick="doLogin()">लॉगिन करें</button>
+    <div class="err" id="loginErr"></div>
+  </div>
+
+  <!-- 2. मेन डैशबोर्ड -->
+  <div id="adminApp">
+    <div class="top-bar">
+      <h2>जुड़े हुए फोन (लाइव कंट्रोल)</h2>
+      <button class="btn-logout" onclick="doLogout()">लॉगआउट</button>
+    </div>
+    <div id="deviceList">लोड हो रहा है...</div>
+  </div>
+
+  <script>
+    const firebaseConfig = {
+      apiKey: "AIzaSyDUBAbWm9DK3F1UdFLWkqTKs7k-SDOnvMs",
+      authDomain: "family-safety-3d.firebaseapp.com",
+      databaseURL: "https://family-safety-3d-default-rtdb.firebaseio.com",
+      projectId: "family-safety-3d",
+      storageBucket: "family-safety-3d.firebasestorage.app",
+      messagingSenderId: "218338673158",
+      appId: "1:218338673158:web:b5b9bc2d278171cfd6b987",
+      measurementId: "G-TNF0MS8ZRZ"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.database();
+
+    const loginBox = document.getElementById('loginBox');
+    const adminApp = document.getElementById('adminApp');
+    const loginErr = document.getElementById('loginErr');
+    const listDiv = document.getElementById('deviceList');
+
+    auth.onAuthStateChanged((user) => {
+      if (user) {
+        loginBox.style.display = 'none';
+        adminApp.style.display = 'block';
+        loadDevices();
+      } else {
+        loginBox.style.display = 'block';
+        adminApp.style.display = 'none';
+      }
+    });
+
+    function doLogin() {
+      const email = document.getElementById('loginEmail').value.trim();
+      const pass = document.getElementById('loginPass').value;
+      loginErr.innerText = '';
+      if (!email || !pass) { loginErr.innerText = 'ईमेल और पासवर्ड दोनों डालें!'; return; }
+      auth.signInWithEmailAndPassword(email, pass)
+        .catch((err) => { loginErr.innerText = 'गलत ईमेल या पासवर्ड: ' + err.message; });
+    }
+
+    function doLogout() { auth.signOut(); }
+
+    function toggleCard(key) {
+      const card = document.getElementById('card_' + key);
+      if (card) card.classList.toggle('open');
+    }
+
+    function formatTimeAgo(ts) {
+      if (!ts) return 'अज्ञात';
+      const diffSec = Math.floor((Date.now() - ts) / 1000);
+      if (diffSec < 60) return 'अभी ऑनलाइन';
+      const mins = Math.floor(diffSec / 60);
+      if (mins < 60) return mins + ' मि. पहले';
+      const hrs = Math.floor(mins / 60);
+      return hrs + ' घं. पहले';
+    }
+
+    function sendReportNow(key) {
+      const msg = document.getElementById('msg_' + key);
+      msg.style.color = '#38bdf8';
+      msg.innerText = 'रिपोर्ट भेजने का कमांड भेजा जा रहा है...';
+      db.ref('devices/' + key + '/commands/sendReportNow').set(Date.now())
+        .then(() => {
+          msg.style.color = '#10b981';
+          msg.innerText = 'कमांड भेज दिया गया! फ़ोन ऑनलाइन होते ही रिपोर्ट ईमेल पर पहुँच जाएगी।';
+        })
+        .catch((e) => {
+          msg.style.color = '#ef4444';
+          msg.innerText = 'त्रुटि: ' + e.message;
+        });
+    }
+
+    function loadDevices() {
+      db.ref('devices').on('value', (snapshot) => {
+        const data = snapshot.val();
+        listDiv.innerHTML = '';
+        if (!data) {
+          listDiv.innerHTML = '<p style="text-align:center;color:#94a3b8;">अभी कोई फोन जुड़ा नहीं है।</p>';
+          return;
+        }
+        Object.keys(data).forEach((key) => {
+          const dev = data[key];
+          let emails = [];
+          if (Array.isArray(dev.reportEmails)) emails = dev.reportEmails;
+          else if (dev.reportEmail) emails = [dev.reportEmail];
+
+          const bat = (dev.batteryLevel !== undefined && dev.batteryLevel >= 0) ? dev.batteryLevel + '%' : 'N/A';
+          const lastSeen = formatTimeAgo(dev.lastActive);
+          const posture = dev.posture || '';
+          const mapUrl = (dev.liveLocation && dev.liveLocation.mapsUrl) ? dev.liveLocation.mapsUrl : '';
+
+          // आखिरी 5 अलर्ट निकालें
+          let alertsHtml = '<small style="color:#64748b;">कोई ताज़ा अलर्ट नहीं</small>';
+          if (dev.alerts) {
+            const arr = Object.values(dev.alerts).sort((a, b) => (b.time || 0) - (a.time || 0)).slice(0, 5);
+            if (arr.length > 0) {
+              alertsHtml = arr.map((al) => {
+                let cls = 'alert-item';
+                if (al.type === 'OTP_ALERT') cls += ' otp';
+                else if (al.type === 'UNLOCKED') cls += ' unlock';
+                return `<div class="${cls}">${al.message || 'सुरक्षा अलर्ट'}</div>`;
+              }).join('');
+            }
+          }
+
+          const chips = emails.map((em, i) => `
+            <div class="email-chip">
+              <span>${em}</span>
+              <button class="del-btn" onclick="removeEmail('${key}', ${i})">हटाएं</button>
+            </div>
+          `).join('');
+
+          const card = document.createElement('div');
+          card.className = 'device-card';
+          card.id = 'card_' + key;
+          card.innerHTML = `
+            <div class="device-header" onclick="toggleCard('${key}')">
+              <div>
+                <div class="device-name">${dev.deviceName || 'अज्ञात फोन'}</div>
+                <div class="device-sub">ID: ${key} • ${emails.length} ईमेल जुड़े</div>
+                <div class="badge-row">
+                  <span class="badge badge-online">${lastSeen}</span>
+                  <span class="badge badge-bat">बैटरी: ${bat}</span>
+                  ${posture ? `<span class="badge badge-posture">${posture}</span>` : ''}
+                </div>
+              </div>
+              <div class="arrow">मेनू ▼</div>
+            </div>
+            <div class="device-menu">
+              <!-- क्विक कंट्रोल बटन -->
+              <div class="action-grid">
+                <button class="btn-action btn-report" onclick="sendReportNow('${key}')">तुरंत रिपोर्ट भेजें</button>
+                <a class="btn-action btn-map ${mapUrl ? '' : 'disabled'}" href="${mapUrl || '#'}" target="_blank">लाइव लोकेशन मैप</a>
+              </div>
+              <div class="msg" id="msg_${key}"></div>
+
+              <!-- रिपोर्ट ईमेल मैनेजर -->
+              <div class="section-box" style="margin-top:10px;">
+                <div class="section-title">रिपोर्ट ईमेल (जोड़ें / हटाएँ)</div>
+                <div>${chips || '<small style="color:#64748b;">कोई ईमेल जुड़ा नहीं है</small>'}</div>
+                <div class="add-row">
+                  <input type="email" id="newEmail_${key}" placeholder="नया ईमेल डालें..." />
+                  <button class="add-btn" onclick="addEmail('${key}')">+ जोड़ें</button>
+                </div>
+              </div>
+
+              <!-- ताज़ा अलर्ट और OTP -->
+              <div class="section-box">
+                <div class="section-title">ताज़ा अलर्ट / OTP (आखिरी 5)</div>
+                <div>${alertsHtml}</div>
+              </div>
+            </div>
+          `;
+          listDiv.appendChild(card);
+        });
+      });
+    }
+
+    function addEmail(key) {
+      const input = document.getElementById('newEmail_' + key);
+      const em = input.value.trim();
+      const msg = document.getElementById('msg_' + key);
+      if (!em || !em.includes('@')) {
+        msg.style.color = '#ef4444';
+        msg.innerText = 'कृपया सही ईमेल डालें!';
+        return;
+      }
+      db.ref('devices/' + key + '/reportEmails').once('value').then((snap) => {
+        const list = snap.val() || [];
+        if (!list.includes(em)) list.push(em);
+        db.ref('devices/' + key + '/reportEmails').set(list).then(() => {
+          input.value = '';
+          msg.style.color = '#10b981';
+          msg.innerText = 'ईमेल जुड़ गया!';
+        });
+      });
+    }
+
+    function removeEmail(key, idx) {
+      db.ref('devices/' + key + '/reportEmails').once('value').then((snap) => {
+        const list = snap.val() || [];
+        list.splice(idx, 1);
+        db.ref('devices/' + key + '/reportEmails').set(list);
+      });
+    }
+  </script>
+</body>
+</html>
