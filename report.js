@@ -4,15 +4,66 @@ const FIREBASE_DB = "https://family-safety-3d-default-rtdb.firebaseio.com";
 const GMAIL_USER = process.env.GMAIL_USER;
 const GMAIL_APP_PASSWORD = process.env.GMAIL_APP_PASSWORD;
 
-// इंतज़ार करने का छोटा फंक्शन (API Rate Limit से बचने के लिए)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// दूरी निकालने का फॉर्मूला (KM में)
-function calcDistanceKm(historyObj) {
-  if (!historyObj) return 0;
-  const pts = Object.values(historyObj)
+// आज की तारीख़ (IST) की शुरुआत (12:00:00 AM) और अभी का समय निकालने का फंक्शन
+function getTodayRangeIST() {
+  const now = new Date();
+  // भारत के समय (UTC + 5:30) में अभी की तारीख़ निकालें
+  const istOffsetMs = 5.5 * 60 * 60 * 1000;
+  const istNow = new Date(now.getTime() + istOffsetMs);
+
+  const year = istNow.getUTCFullYear();
+  const month = istNow.getUTCMonth();
+  const day = istNow.getUTCDate();
+
+  // आज सुबह 12:00:00 AM (IST) का UTC Timestamp
+  const startOfTodayMs = Date.UTC(year, month, day, 0, 0, 0, 0) - istOffsetMs;
+  const endOfTodayMs = now.getTime();
+
+  const dateLabel = istNow.toLocaleDateString("hi-IN", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC"
+  });
+  const endTimeLabel = now.toLocaleTimeString("hi-IN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: "Asia/Kolkata"
+  });
+
+  return {
+    startOfTodayMs,
+    endOfTodayMs,
+    dateLabel,
+    timeRangeLabel: `${dateLabel} (रात 12:00 AM से ${endTimeLabel} तक)`
+  };
+}
+
+// किसी ऑब्जेक्ट/लिस्ट में से केवल आज के (startMs से endMs तक) आइटम ही निकालें
+function filterTodayEntries(obj, startMs, endMs) {
+  if (!obj) return [];
+  const items = Array.isArray(obj) ? obj : Object.values(obj);
+  return items.filter((item) => {
+    if (!item || typeof item !== "object") return false;
+    const rawTime = item.time || item.timestamp || item.date || item.lastSeen;
+    if (!rawTime) return false;
+    const t = Number(rawTime);
+    if (Number.isNaN(t)) return false;
+    // सेकंड में हो तो मिलीसेकंड में बदलें
+    const ms = t < 1e12 ? t * 1000 : t;
+    return ms >= startMs && ms <= endMs;
+  });
+}
+
+// दूरी निकालने का फॉर्मूला (केवल आज की लोकेशन हिस्ट्री से)
+function calcDistanceKm(historyArr) {
+  if (!historyArr || historyArr.length < 2) return 0;
+  const pts = historyArr
     .filter((p) => p && p.lat && p.lng)
-    .sort((a, b) => (a.time || 0) - (b.time || 0));
+    .sort((a, b) => (a.time || a.timestamp || 0) - (b.time || b.timestamp || 0));
   if (pts.length < 2) return 0;
 
   let total = 0;
@@ -31,7 +82,6 @@ function calcDistanceKm(historyObj) {
   return Number(total.toFixed(2));
 }
 
-// reportEmails चाहे Array हो, Object हो या String—सब में से ईमेल निकालेगा
 function extractEmails(dev) {
   let list = [];
   if (Array.isArray(dev.reportEmails)) {
@@ -46,7 +96,6 @@ function extractEmails(dev) {
   return [...new Set(list.map((e) => String(e).trim()).filter((e) => e.includes("@")))];
 }
 
-// सभी API Keys को बारी-बारी से और रीट्राई के साथ चलाएगा
 async function callGeminiWithFallback(prompt, apiKeys, model, startIndex = 0) {
   const total = apiKeys.length;
   for (let attempt = 0; attempt < total; attempt++) {
@@ -64,7 +113,7 @@ async function callGeminiWithFallback(prompt, apiKeys, model, startIndex = 0) {
       if (text) {
         return text.replace(/```html/g, "").replace(/```/g, "").trim();
       }
-      console.log(`API Key ${keyIndex + 1} response empty or error:`, json?.error?.message || "Unknown");
+      console.log(`API Key ${keyIndex + 1} error:`, json?.error?.message || "Empty response");
     } catch (e) {
       console.log(`API Key ${keyIndex + 1} failed:`, e.message);
     }
@@ -91,15 +140,14 @@ async function main() {
   if (!devices) return console.log("No devices found.");
   if (apiKeys.length === 0) return console.log("No API keys found in admin panel.");
 
-  const deviceIds = Object.keys(devices);
-  console.log(`कुल ${deviceIds.length} डिवाइस मिले: ${deviceIds.join(", ")}`);
+  const { startOfTodayMs, endOfTodayMs, dateLabel, timeRangeLabel } = getTodayRangeIST();
+  console.log(`फ़िल्टर रेंज (केवल आज): ${timeRangeLabel}`);
 
+  const deviceIds = Object.keys(devices);
   const transporter = nodemailer.createTransport({
     service: "gmail",
     auth: { user: GMAIL_USER, pass: GMAIL_APP_PASSWORD }
   });
-
-  const istTime = new Date().toLocaleString("hi-IN", { timeZone: "Asia/Kolkata" });
 
   for (let i = 0; i < deviceIds.length; i++) {
     const id = deviceIds[i];
@@ -107,50 +155,74 @@ async function main() {
     const emails = extractEmails(dev);
 
     if (emails.length === 0) {
-      console.log(`[SKIP] ${id} (${dev.deviceName || "Unknown"}) - कोई ईमेल नहीं जुड़ा।`);
+      console.log(`[SKIP] ${id} - कोई ईमेल नहीं जुड़ा।`);
       continue;
     }
 
     const recipients = emails.join(",");
     const devName = dev.deviceName || id;
-    console.log(`[START] (${i + 1}/${deviceIds.length}) ${devName} के लिए रिपोर्ट बन रही है -> ${recipients}`);
 
-    const totalKm = calcDistanceKm(dev.locationHistory);
-    const locationStatus = totalKm < 0.2 ? "🏠 घर / एक ही जगह स्थिर" : `🚗 बाहर सफ़र (~${totalKm} km)`;
+    // केवल आज की तारीख़ का फ़िल्टर किया हुआ डेटा
+    const todaySimCalls = filterTodayEntries(dev.simCalls, startOfTodayMs, endOfTodayMs);
+    const todaySocialCalls = filterTodayEntries(dev.socialCalls, startOfTodayMs, endOfTodayMs);
+    const todaySocialMessages = filterTodayEntries(dev.socialMessages, startOfTodayMs, endOfTodayMs);
+    const todayAlerts = filterTodayEntries(dev.alerts, startOfTodayMs, endOfTodayMs);
+    const todayLocations = filterTodayEntries(dev.locationHistory, startOfTodayMs, endOfTodayMs);
+
+    const todayData = {
+      deviceName: devName,
+      manufacturer: dev.manufacturer || "",
+      batteryLevel: dev.batteryLevel,
+      lastActive: dev.lastActive,
+      posture: dev.posture || "",
+      liveLocation: dev.liveLocation || null,
+      appUsageSeconds: dev.appUsageSeconds || dev.appUsage || {},
+      reportRange: timeRangeLabel,
+      todaySimCalls,
+      todaySocialCalls,
+      todaySocialMessages,
+      todayAlerts,
+      todayLocationCount: todayLocations.length
+    };
+
+    const totalKm = calcDistanceKm(todayLocations);
+    const locationStatus =
+      totalKm < 0.2 ? "🏠 घर / एक ही जगह स्थिर" : `🚗 आज सफ़र किया (~${totalKm} km)`;
+
+    console.log(`[START] (${i + 1}/${deviceIds.length}) ${devName} -> आज के कॉल: ${todaySimCalls.length}, मैसेज: ${todaySocialMessages.length}, अलर्ट: ${todayAlerts.length}`);
 
     const prompt = `
 तुम "Family Safety 3D" ऐप के AI रिपोर्ट जनरेटर हो।
-इस मोबाइल का पूरा JSON डेटा नीचे है:
-${JSON.stringify(dev)}
+नीचे केवल **आज की तारीख़ (${timeRangeLabel})** का फ़िल्टर किया हुआ JSON डेटा है:
+${JSON.stringify(todayData)}
 
-अतिरिक्त गणना:
+अतिरिक्त गणना (केवल आज):
 - स्थान स्थिति: ${locationStatus}
-- कुल दूरी: ${totalKm} km
-- रिपोर्ट समय (IST): ${istTime}
+- आज तय दूरी: ${totalKm} km
 
 सख़्त निर्देश (Mandatory Rules):
-1. पूरी रिपोर्ट शुद्ध हिंदी (Devanagari script) में लिखो। कोई भी उर्दू/अरबी अक्षर या टूटे अक्षर बिल्कुल मत लिखो।
-2. शॉर्ट समरी या "आदि / etc." बिल्कुल मत लिखो। डेटा में जितना भी विवरण है, हर एक आइटम का पूरा विवरण साफ़ टेबल या कार्ड में दिखाओ।
-3. प्रीमियम 3D डार्क-मोड HTML ईमेल (inline CSS और table layout, Gmail मोबाइल फ्रेंडली) बनाओ जिसमें ये सभी सेक्शन ऊपर से नीचे तक पूरे विवरण के साथ हों:
-   - हीरो हेडर और डिवाइस स्थिति: डिवाइस का नाम (deviceName), निर्माता (manufacturer), बैटरी स्तर (%), आख़िरी सक्रिय समय (IST में), और स्थिति (posture)।
-   - स्मार्ट लोकेशन और यात्रा विवरण: स्थान स्थिति (${locationStatus}), कुल दूरी (${totalKm} km), मौजूदा लोकेशन (lat, lng) और Google Maps लाइव लिंक बटन।
-   - डिजिटल वेलबीइंग और ऐप यूसेज (appUsageSeconds / appUsage): समय को घंटा, मिनट और सेकंड (hr, min, sec) में बदलकर हर ऐप का पूरा नाम और समय दिखाओ।
-   - SIM कॉल का पूरा विवरण (simCalls): हर कॉल की अलग रो—नाम/नंबर, प्रकार, काउंट, और अवधि।
-   - सोशल मीडिया कॉल और मैसेज लॉग (socialCalls, socialMessages): हर कॉल और हर मैसेज/नोटिफिकेशन का ऐप, भेजने वाला और पूरा टेक्स्ट दिखाओ।
-   - सुरक्षा अलर्ट और चेतावनियाँ (alerts): हर अलर्ट का प्रकार, समय और पूरा संदेश अलग-अलग दिखाओ।
+1. पूरी रिपोर्ट शुद्ध हिंदी (Devanagari script) में लिखो। कोई उर्दू/अरबी या टूटे अक्षर बिल्कुल मत लिखो।
+2. सबसे ऊपर साफ़ लिखो: **"रिपोर्ट अवधि: ${timeRangeLabel}"**। कल या पुरानी तारीख़ का कोई भी ज़िक्र मत करो।
+3. अगर आज किसी सेक्शन में कोई डेटा न हो (जैसे 0 कॉल या 0 मैसेज), तो साफ़ लिखो **"आज इस अवधि में कोई रिकॉर्ड नहीं मिला"**।
+4. शॉर्ट समरी या "आदि / etc." बिल्कुल मत लिखो। डेटा में जितने भी आइटम हैं, हर एक का पूरा विवरण दिखाओ।
+5. प्रीमियम 3D डार्क-मोड HTML ईमेल (inline CSS और table layout, Gmail मोबाइल फ्रेंडली) बनाओ जिसमें ये सभी सेक्शन हों:
+   - हीरो हेडर: डिवाइस का नाम, बैटरी (%), आख़िरी सक्रिय समय (IST), और स्थिति (posture)।
+   - आज की लोकेशन और दूरी: स्थान स्थिति (${locationStatus}), आज कुल दूरी (${totalKm} km), और Google Maps लिंक बटन।
+   - आज का ऐप यूसेज (appUsageSeconds): समय को घंटा, मिनट, सेकंड (hr, min, sec) में बदलकर सबसे ज़्यादा चलने वाले ऐप ऊपर दिखाओ।
+   - आज के SIM कॉल का पूरा विवरण (todaySimCalls): हर कॉल का नाम/नंबर, प्रकार, काउंट और अवधि।
+   - आज के सोशल मीडिया कॉल और मैसेज (todaySocialCalls, todaySocialMessages): ऐप, भेजने वाला और पूरा टेक्स्ट।
+   - आज के सुरक्षा अलर्ट (todayAlerts): समय, प्रकार और पूरा संदेश।
 
 केवल शुद्ध HTML कोड (<!DOCTYPE html> से </html> तक) दो। कोई अतिरिक्त टेक्स्ट या \`\`\`html मत लिखो।
     `;
 
-    // हर डिवाइस अलग API Key से शुरू करेगा ताकि लोड बंट जाए
     const html = await callGeminiWithFallback(prompt, apiKeys, model, i);
     if (!html) {
       console.log(`[FAIL] ${devName} के लिए AI HTML नहीं बन सका।`);
       continue;
     }
 
-    // हर डिवाइस का अलग सब्जेक्ट ताकि Gmail उन्हें एक थ्रेड में न जोड़े
-    const subject = `🛡️ Family Safety 3D: ${devName} [${id.slice(-4)}] • ${istTime}`;
+    const subject = `🛡️ आज की रिपोर्ट (${dateLabel}): ${devName} [${id.slice(-4)}]`;
 
     try {
       await transporter.sendMail({
@@ -159,12 +231,11 @@ ${JSON.stringify(dev)}
         subject,
         html
       });
-      console.log(`[SUCCESS] ${devName} की रिपोर्ट भेज दी गई -> ${recipients}`);
+      console.log(`[SUCCESS] ${devName} की आज की रिपोर्ट भेज दी गई -> ${recipients}`);
     } catch (mailErr) {
       console.log(`[MAIL ERROR] ${devName}:`, mailErr.message);
     }
 
-    // अगले डिवाइस से पहले 5 सेकंड रुकें (API Limit से बचने के लिए)
     if (i < deviceIds.length - 1) {
       await sleep(5000);
     }
