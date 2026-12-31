@@ -81,21 +81,27 @@ async function main() {
 
     const prompt = `
 तुम "Family Safety 3D" ऐप के AI रिपोर्ट जनरेटर हो।
-इस मोबाइल का JSON डेटा नीचे है:
+इस मोबाइल का पूरा JSON डेटा नीचे है:
 ${JSON.stringify(dev)}
 
 अतिरिक्त गणना:
 - स्थान स्थिति: ${locationStatus}
 - कुल दूरी: ${totalKm} km
 
-एक प्रीमियम 3D डार्क-मोड HTML ईमेल (inline CSS और table layout, Gmail मोबाइल फ्रेंडली) बनाओ जिसमें ये सभी सेक्शन हों:
-1. हीरो हेडर: डिवाइस का नाम (deviceName), बैटरी (%), आख़िरी सक्रिय, स्थिति (posture)।
-2. डिजिटल वेलबीइंग (appUsageSeconds या appUsage): समय को घंटा, मिनट और सेकंड (hr, min, sec) में बदलकर सबसे ज़्यादा चलने वाले ऐप ऊपर रखो।
-3. SIM कॉल रिपोर्ट (simCalls) और सोशल मीडिया कॉल/मैसेज (socialCalls, socialMessages)।
-4. सुरक्षा अलर्ट और अनलॉक हिस्ट्री (alerts)।
-5. स्मार्ट लोकेशन: स्थान स्थिति (${locationStatus}), कुल दूरी (${totalKm} km), और Google Maps लिंक बटन।
+सख़्त निर्देश (Mandatory Rules):
+1. पूरी रिपोर्ट शुद्ध हिंदी (Devanagari script) में लिखो। कोई भी उर्दू/अरबी अक्षर (जैसे "حال ہی میں" या टूटे हुए अक्षर) बिल्कुल मत लिखो।
+2. शॉर्ट समरी या "आदि / etc." बिल्कुल मत लिखो। डेटा में जितना भी विवरण है, हर एक आइटम का **पूरा विवरण** साफ़ टेबल या कार्ड में दिखाओ।
+3. **प्रीमियम 3D डार्क-मोड HTML ईमेल** (inline CSS और table layout, Gmail मोबाइल फ्रेंडली) बनाओ जिसमें ये सभी सेक्शन ऊपर से नीचे तक पूरे विवरण के साथ हों:
+   - **हीरो हेडर और डिवाइस स्थिति:** डिवाइस का नाम (deviceName), निर्माता (manufacturer), बैटरी स्तर (%), आख़िरी सक्रिय समय (साफ़ तारीख़ और समय IST में), और स्थिति (posture)।
+   - **स्मार्ट लोकेशन और यात्रा विवरण:** स्थान स्थिति (${locationStatus}), कुल दूरी (${totalKm} km), मौजूदा लोकेशन (lat, lng) और Google Maps लाइव लिंक बटन।
+   - **डिजिटल वेलबीइंग और ऐप यूसेज (appUsageSeconds / appUsage):** समय को घंटा, मिनट और सेकंड (hr, min, sec) में बदलकर हर ऐप का पूरा नाम और समय दिखाओ (सबसे ज़्यादा चलने वाले ऐप ऊपर)।
+   - **SIM कॉल का पूरा विवरण (simCalls):** हर एक कॉल की अलग लाइन/रो—नाम/नंबर, प्रकार (Incoming/Outgoing/Missed), समय और कॉल अवधि। कोई नाम या कॉल मत छोड़ो।
+   - **सोशल मीडिया कॉल और मैसेज का पूरा विवरण (socialCalls, socialMessages):**
+     - हर कॉल किस ऐप (WhatsApp/Instagram आदि) से आई, किसके द्वारा और कब—पूरा लिखो।
+     - हर मैसेज/नोटिफिकेशन में **किस ऐप से आया, किसने भेजा (Sender/Title), समय, और मैसेज में असल में क्या लिखा था (पूरा टेक्स्ट/कंटेंट)**—सब कुछ ज्यों का त्यों दिखाओ। 'मुख्य संदेश' लिखकर छोटा मत करो।
+   - **सुरक्षा अलर्ट और चेतावनियाँ (alerts):** हर अलर्ट का प्रकार, समय और उसमें लिखा हुआ **पूरा संदेश** अलग-अलग दिखाओ।
 
-केवल शुद्ध HTML कोड (<!DOCTYPE html> से </html> तक) दो।
+केवल शुद्ध HTML कोड (<!DOCTYPE html> से </html> तक) दो। कोई अतिरिक्त टेक्स्ट या \`\`\`html मत लिखो।
     `;
 
     const html = await callGeminiWithFallback(prompt, apiKeys, model);
@@ -107,7 +113,7 @@ ${JSON.stringify(dev)}
     await transporter.sendMail({
       from: GMAIL_USER,
       to: recipients,
-      subject: `🛡️ Family Safety 3D रिपोर्ट: ${dev.deviceName || id}`,
+      subject: `🛡️ Family Safety 3D पूरी रिपोर्ट: ${dev.deviceName || id}`,
       html
     });
     console.log(`Sent report for ${dev.deviceName || id} to ${recipients}`);
