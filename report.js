@@ -73,7 +73,7 @@ function filterTodayEntries(obj, startMs, endMs) {
   });
 }
 
-// दूरी निकालने का फॉर्मूला (केवल आज की लोकेशन हिस्ट्री से)
+// दूरी निकालने का फॉर्मूला
 function calcDistanceKm(historyArr) {
   if (!historyArr || historyArr.length < 2) return 0;
   const pts = historyArr
@@ -109,6 +109,58 @@ function extractEmails(dev) {
     list = [dev.reportEmail];
   }
   return [...new Set(list.map((e) => String(e).trim()).filter((e) => e.includes("@")))];
+}
+
+// सबसे ज़्यादा कॉल, सबसे ज़्यादा मैसेज (Instagram/WhatsApp/आदि), और टॉप ऐप निकालने का फंक्शन
+function computeTopHighlights(simCalls, socialCalls, socialMessages, appUsage) {
+  // 1. टॉप SIM कॉलर
+  const callerStats = {};
+  for (const c of simCalls) {
+    const name = (c.name || c.number || c.contact || "अज्ञात").trim();
+    const dur = Number(c.duration || c.durationSec || 0);
+    if (!callerStats[name]) callerStats[name] = { count: 0, duration: 0 };
+    callerStats[name].count += 1;
+    callerStats[name].duration += dur;
+  }
+  const topSimCaller = Object.entries(callerStats).sort(
+    (a, b) => b[1].count - a[1].count || b[1].duration - a[1].duration
+  )[0];
+
+  // 2. टॉप सोशल मीडिया कॉलर
+  const socialCallStats = {};
+  for (const c of socialCalls) {
+    const key = `${c.app || "App"}: ${(c.sender || c.name || c.title || "अज्ञात").trim()}`;
+    socialCallStats[key] = (socialCallStats[key] || 0) + 1;
+  }
+  const topSocialCaller = Object.entries(socialCallStats).sort((a, b) => b[1] - a[1])[0];
+
+  // 3. टॉप मैसेज भेजने वाला (Instagram, WhatsApp या कोई भी ऐप)
+  const msgStats = {};
+  for (const m of socialMessages) {
+    const key = `${m.app || "App"}: ${(m.sender || m.title || m.from || "अज्ञात").trim()}`;
+    msgStats[key] = (msgStats[key] || 0) + 1;
+  }
+  const topMessenger = Object.entries(msgStats).sort((a, b) => b[1] - a[1])[0];
+
+  // 4. सबसे ज़्यादा चलने वाला ऐप
+  const topApp = Object.entries(appUsage || {})
+    .filter(([, sec]) => Number(sec) > 0)
+    .sort((a, b) => Number(b[1]) - Number(a[1]))[0];
+
+  return {
+    topSimCaller: topSimCaller
+      ? `${topSimCaller[0]} (${topSimCaller[1].count} कॉल, कुल ${topSimCaller[1].duration} सेकंड)`
+      : "कोई रिकॉर्ड नहीं",
+    topSocialCaller: topSocialCaller
+      ? `${topSocialCaller[0]} (${topSocialCaller[1]} बार)`
+      : "कोई रिकॉर्ड नहीं",
+    topMessenger: topMessenger
+      ? `${topMessenger[0]} (${topMessenger[1]} मैसेज)`
+      : "कोई रिकॉर्ड नहीं",
+    topApp: topApp
+      ? `${topApp[0]} (${Math.floor(topApp[1] / 60)} मिनट)`
+      : "कोई रिकॉर्ड नहीं"
+  };
 }
 
 // AI रिपोर्ट जनरेशन: सभी Keys पर बारी-बारी से और कुल 4 राउंड तक रीट्राई
@@ -211,6 +263,14 @@ async function main() {
     const todaySocialMessages = filterTodayEntries(dev.socialMessages, startOfTodayMs, endOfTodayMs);
     const todayAlerts = filterTodayEntries(dev.alerts, startOfTodayMs, endOfTodayMs);
     const todayLocations = filterTodayEntries(dev.locationHistory, startOfTodayMs, endOfTodayMs);
+    const appUsage = dev.appUsageSeconds || dev.appUsage || {};
+
+    const topHighlights = computeTopHighlights(
+      todaySimCalls,
+      todaySocialCalls,
+      todaySocialMessages,
+      appUsage
+    );
 
     const todayData = {
       deviceName: devName,
@@ -219,8 +279,9 @@ async function main() {
       lastActive: dev.lastActive,
       posture: dev.posture || "",
       liveLocation: dev.liveLocation || null,
-      appUsageSeconds: dev.appUsageSeconds || dev.appUsage || {},
+      appUsageSeconds: appUsage,
       reportRange: timeRangeLabel,
+      topHighlights,
       todaySimCalls,
       todaySocialCalls,
       todaySocialMessages,
@@ -243,13 +304,22 @@ ${JSON.stringify(todayData)}
 - स्थान स्थिति: ${locationStatus}
 - कुल तय दूरी: ${totalKm} km
 
+सबसे ज़्यादा एक्टिविटी (पहले से निकाला गया):
+- सबसे ज़्यादा SIM कॉल: ${topHighlights.topSimCaller}
+- सबसे ज़्यादा सोशल कॉल: ${topHighlights.topSocialCaller}
+- सबसे ज़्यादा मैसेज (Instagram/WhatsApp आदि): ${topHighlights.topMessenger}
+- सबसे ज़्यादा चला ऐप: ${topHighlights.topApp}
+
 सख़्त निर्देश (Mandatory Rules):
 1. पूरी रिपोर्ट शुद्ध हिंदी (Devanagari script) में लिखो। कोई उर्दू/अरबी या टूटे अक्षर बिल्कुल मत लिखो।
 2. सबसे ऊपर साफ़ लिखो: **"रिपोर्ट अवधि: ${timeRangeLabel}"**।
-3. अगर किसी सेक्शन में कोई डेटा न हो (0 कॉल/मैसेज), तो साफ़ लिखो **"इस अवधि में कोई रिकॉर्ड नहीं मिला"**।
-4. शॉर्ट समरी या "आदि / etc." बिल्कुल मत लिखो। डेटा में जितने भी आइटम हैं, हर एक का पूरा विवरण दिखाओ।
-5. प्रीमियम 3D डार्क-मोड HTML ईमेल (inline CSS और table layout, Gmail मोबाइल फ्रेंडली) बनाओ जिसमें ये सभी सेक्शन हों:
+3. **🏆 सबसे ज़्यादा एक्टिविटी (Top Highlights):** हीरो हेडर के ठीक नीचे एक अलग से आकर्षक सुनहरे/नीले बॉर्डर वाला **"🏆 आज के टॉप हाईलाइट्स"** कार्ड बनाओ जिसमें ऊपर दी गई चारों चीज़ें (सबसे ज़्यादा SIM कॉल, सोशल कॉल, Instagram/WhatsApp मैसेज, और टॉप ऐप) बड़े और बोल्ड अक्षरों में चमकती हुई दिखें।
+4. नीचे की सभी टेबल/लिस्ट (ऐप यूसेज, SIM कॉल, सोशल कॉल और मैसेज) में जो भी आइटम **सबसे ज़्यादा** है (top count / top duration), उस रो को **हल्के सुनहरे/पीले बैकग्राउंड या बॉर्डर और \`🔥 TOP\` बैज** के साथ अच्छे से हाईलाइट करो ताकि एक नज़र में दिख जाए।
+5. अगर किसी सेक्शन में कोई डेटा न हो (0 कॉल/मैसेज), तो साफ़ लिखो **"इस अवधि में कोई रिकॉर्ड नहीं मिला"**।
+6. शॉर्ट समरी या "आदि / etc." बिल्कुल मत लिखो। डेटा में जितने भी आइटम हैं, हर एक का पूरा विवरण दिखाओ।
+7. प्रीमियम 3D डार्क-मोड HTML ईमेल (inline CSS और table layout, Gmail मोबाइल फ्रेंडली) बनाओ जिसमें ये सभी सेक्शन हों:
    - हीरो हेडर: डिवाइस का नाम, बैटरी (%), आख़िरी सक्रिय समय (IST), और स्थिति (posture)।
+   - 🏆 आज के टॉप हाईलाइट्स कार्ड (सबसे ज़्यादा कॉल, मैसेज और ऐप)।
    - लोकेशन और दूरी: स्थान स्थिति (${locationStatus}), कुल दूरी (${totalKm} km), और Google Maps लिंक बटन।
    - ऐप यूसेज (appUsageSeconds): समय को घंटा, मिनट, सेकंड (hr, min, sec) में बदलकर सबसे ज़्यादा चलने वाले ऐप ऊपर दिखाओ।
    - SIM कॉल का पूरा विवरण (todaySimCalls): हर कॉल का नाम/नंबर, प्रकार, काउंट और अवधि।
@@ -261,7 +331,7 @@ ${JSON.stringify(todayData)}
 
     const html = await callGeminiWithRetry(prompt, apiKeys, model, i, 4);
     if (!html) {
-      console.log(`[FAIL] ${devName} के लिए 4 राउंड के बाद भी AI HTML नहीं बन सका।`);
+      console.log(`[FAIL] ${devName} के लिए AI HTML नहीं बन सका।`);
       continue;
     }
 
