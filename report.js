@@ -6,21 +6,37 @@ const GMAIL_APP_PASSWORD = process.env.GMAIL_APP_PASSWORD;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// आज की तारीख़ (IST) की शुरुआत (12:00:00 AM) और अभी का समय निकालने का फंक्शन
+// स्मार्ट तारीख़ फ़िल्टर: अगर रात 12:00 AM से 2:00 AM के बीच चले, तो बीते हुए पूरे 24 घंटे का डेटा ले
 function getTodayRangeIST() {
   const now = new Date();
-  // भारत के समय (UTC + 5:30) में अभी की तारीख़ निकालें
   const istOffsetMs = 5.5 * 60 * 60 * 1000;
   const istNow = new Date(now.getTime() + istOffsetMs);
 
   const year = istNow.getUTCFullYear();
   const month = istNow.getUTCMonth();
   const day = istNow.getUTCDate();
+  const hour = istNow.getUTCHours();
 
-  // आज सुबह 12:00:00 AM (IST) का UTC Timestamp
+  if (hour < 2) {
+    const yesterdayStartMs = Date.UTC(year, month, day - 1, 0, 0, 0, 0) - istOffsetMs;
+    const yesterdayEndMs = Date.UTC(year, month, day, 0, 0, 0, 0) - istOffsetMs - 1;
+    const yDate = new Date(yesterdayStartMs + istOffsetMs);
+    const dateLabel = yDate.toLocaleDateString("hi-IN", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC"
+    });
+    return {
+      startOfTodayMs: yesterdayStartMs,
+      endOfTodayMs: yesterdayEndMs,
+      dateLabel,
+      timeRangeLabel: `${dateLabel} (पूरे 24 घंटे: 12:00 AM से 11:59 PM तक)`
+    };
+  }
+
   const startOfTodayMs = Date.UTC(year, month, day, 0, 0, 0, 0) - istOffsetMs;
   const endOfTodayMs = now.getTime();
-
   const dateLabel = istNow.toLocaleDateString("hi-IN", {
     day: "numeric",
     month: "long",
@@ -52,7 +68,6 @@ function filterTodayEntries(obj, startMs, endMs) {
     if (!rawTime) return false;
     const t = Number(rawTime);
     if (Number.isNaN(t)) return false;
-    // सेकंड में हो तो मिलीसेकंड में बदलें
     const ms = t < 1e12 ? t * 1000 : t;
     return ms >= startMs && ms <= endMs;
   });
@@ -96,30 +111,57 @@ function extractEmails(dev) {
   return [...new Set(list.map((e) => String(e).trim()).filter((e) => e.includes("@")))];
 }
 
-async function callGeminiWithFallback(prompt, apiKeys, model, startIndex = 0) {
+// AI रिपोर्ट जनरेशन: सभी Keys पर बारी-बारी से और कुल 4 राउंड तक रीट्राई
+async function callGeminiWithRetry(prompt, apiKeys, model, startIndex = 0, maxRounds = 4) {
   const total = apiKeys.length;
-  for (let attempt = 0; attempt < total; attempt++) {
-    const keyIndex = (startIndex + attempt) % total;
-    const key = apiKeys[keyIndex];
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
-      });
-      const json = await res.json();
-      const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (text) {
-        return text.replace(/```html/g, "").replace(/```/g, "").trim();
+
+  for (let round = 1; round <= maxRounds; round++) {
+    for (let attempt = 0; attempt < total; attempt++) {
+      const keyIndex = (startIndex + attempt) % total;
+      const key = apiKeys[keyIndex];
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+        });
+        const json = await res.json();
+        const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (text) {
+          return text.replace(/```html/g, "").replace(/```/g, "").trim();
+        }
+        console.log(`[Round ${round}/${maxRounds}] API Key ${keyIndex + 1} error:`, json?.error?.message || "Empty response");
+      } catch (e) {
+        console.log(`[Round ${round}/${maxRounds}] API Key ${keyIndex + 1} failed:`, e.message);
       }
-      console.log(`API Key ${keyIndex + 1} error:`, json?.error?.message || "Empty response");
-    } catch (e) {
-      console.log(`API Key ${keyIndex + 1} failed:`, e.message);
+      await sleep(2000);
     }
-    await sleep(2000);
+
+    if (round < maxRounds) {
+      console.log(`सभी API Keys इस राउंड में फेल रहीं। ${round}/${maxRounds} के बाद 10 सेकंड रुककर फिर से कोशिश कर रहे हैं...`);
+      await sleep(10000);
+    }
   }
   return null;
+}
+
+// ईमेल भेजने का फंक्शन: फेल होने पर 4 बार रीट्राई
+async function sendMailWithRetry(transporter, mailOptions, devName, maxRetries = 4) {
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      await transporter.sendMail(mailOptions);
+      console.log(`[SUCCESS] ${devName} की रिपोर्ट भेज दी गई (प्रयास ${attempt}/${maxRetries}) -> ${mailOptions.to}`);
+      return true;
+    } catch (err) {
+      console.log(`[MAIL RETRY ${attempt}/${maxRetries}] ${devName} ईमेल फेल:`, err.message);
+      if (attempt < maxRetries) {
+        await sleep(5000);
+      }
+    }
+  }
+  console.log(`[MAIL FAILED] ${devName} को ${maxRetries} कोशिशों के बाद भी ईमेल नहीं भेजा जा सका।`);
+  return false;
 }
 
 async function main() {
@@ -141,9 +183,11 @@ async function main() {
   if (apiKeys.length === 0) return console.log("No API keys found in admin panel.");
 
   const { startOfTodayMs, endOfTodayMs, dateLabel, timeRangeLabel } = getTodayRangeIST();
-  console.log(`फ़िल्टर रेंज (केवल आज): ${timeRangeLabel}`);
+  console.log(`फ़िल्टर रेंज: ${timeRangeLabel}`);
 
   const deviceIds = Object.keys(devices);
+  console.log(`कुल ${deviceIds.length} डिवाइस मिले: ${deviceIds.join(", ")}`);
+
   const transporter = nodemailer.createTransport({
     service: "gmail",
     auth: { user: GMAIL_USER, pass: GMAIL_APP_PASSWORD }
@@ -162,7 +206,6 @@ async function main() {
     const recipients = emails.join(",");
     const devName = dev.deviceName || id;
 
-    // केवल आज की तारीख़ का फ़िल्टर किया हुआ डेटा
     const todaySimCalls = filterTodayEntries(dev.simCalls, startOfTodayMs, endOfTodayMs);
     const todaySocialCalls = filterTodayEntries(dev.socialCalls, startOfTodayMs, endOfTodayMs);
     const todaySocialMessages = filterTodayEntries(dev.socialMessages, startOfTodayMs, endOfTodayMs);
@@ -187,54 +230,49 @@ async function main() {
 
     const totalKm = calcDistanceKm(todayLocations);
     const locationStatus =
-      totalKm < 0.2 ? "🏠 घर / एक ही जगह स्थिर" : `🚗 आज सफ़र किया (~${totalKm} km)`;
+      totalKm < 0.2 ? "🏠 घर / एक ही जगह स्थिर" : `🚗 सफ़र किया (~${totalKm} km)`;
 
-    console.log(`[START] (${i + 1}/${deviceIds.length}) ${devName} -> आज के कॉल: ${todaySimCalls.length}, मैसेज: ${todaySocialMessages.length}, अलर्ट: ${todayAlerts.length}`);
+    console.log(`[START] (${i + 1}/${deviceIds.length}) ${devName} -> कॉल: ${todaySimCalls.length}, मैसेज: ${todaySocialMessages.length}, अलर्ट: ${todayAlerts.length}`);
 
     const prompt = `
 तुम "Family Safety 3D" ऐप के AI रिपोर्ट जनरेटर हो।
-नीचे केवल **आज की तारीख़ (${timeRangeLabel})** का फ़िल्टर किया हुआ JSON डेटा है:
+नीचे केवल **${timeRangeLabel}** का फ़िल्टर किया हुआ JSON डेटा है:
 ${JSON.stringify(todayData)}
 
-अतिरिक्त गणना (केवल आज):
+अतिरिक्त गणना:
 - स्थान स्थिति: ${locationStatus}
-- आज तय दूरी: ${totalKm} km
+- कुल तय दूरी: ${totalKm} km
 
 सख़्त निर्देश (Mandatory Rules):
 1. पूरी रिपोर्ट शुद्ध हिंदी (Devanagari script) में लिखो। कोई उर्दू/अरबी या टूटे अक्षर बिल्कुल मत लिखो।
-2. सबसे ऊपर साफ़ लिखो: **"रिपोर्ट अवधि: ${timeRangeLabel}"**। कल या पुरानी तारीख़ का कोई भी ज़िक्र मत करो।
-3. अगर आज किसी सेक्शन में कोई डेटा न हो (जैसे 0 कॉल या 0 मैसेज), तो साफ़ लिखो **"आज इस अवधि में कोई रिकॉर्ड नहीं मिला"**।
+2. सबसे ऊपर साफ़ लिखो: **"रिपोर्ट अवधि: ${timeRangeLabel}"**।
+3. अगर किसी सेक्शन में कोई डेटा न हो (0 कॉल/मैसेज), तो साफ़ लिखो **"इस अवधि में कोई रिकॉर्ड नहीं मिला"**।
 4. शॉर्ट समरी या "आदि / etc." बिल्कुल मत लिखो। डेटा में जितने भी आइटम हैं, हर एक का पूरा विवरण दिखाओ।
 5. प्रीमियम 3D डार्क-मोड HTML ईमेल (inline CSS और table layout, Gmail मोबाइल फ्रेंडली) बनाओ जिसमें ये सभी सेक्शन हों:
    - हीरो हेडर: डिवाइस का नाम, बैटरी (%), आख़िरी सक्रिय समय (IST), और स्थिति (posture)।
-   - आज की लोकेशन और दूरी: स्थान स्थिति (${locationStatus}), आज कुल दूरी (${totalKm} km), और Google Maps लिंक बटन।
-   - आज का ऐप यूसेज (appUsageSeconds): समय को घंटा, मिनट, सेकंड (hr, min, sec) में बदलकर सबसे ज़्यादा चलने वाले ऐप ऊपर दिखाओ।
-   - आज के SIM कॉल का पूरा विवरण (todaySimCalls): हर कॉल का नाम/नंबर, प्रकार, काउंट और अवधि।
-   - आज के सोशल मीडिया कॉल और मैसेज (todaySocialCalls, todaySocialMessages): ऐप, भेजने वाला और पूरा टेक्स्ट।
-   - आज के सुरक्षा अलर्ट (todayAlerts): समय, प्रकार और पूरा संदेश।
+   - लोकेशन और दूरी: स्थान स्थिति (${locationStatus}), कुल दूरी (${totalKm} km), और Google Maps लिंक बटन।
+   - ऐप यूसेज (appUsageSeconds): समय को घंटा, मिनट, सेकंड (hr, min, sec) में बदलकर सबसे ज़्यादा चलने वाले ऐप ऊपर दिखाओ।
+   - SIM कॉल का पूरा विवरण (todaySimCalls): हर कॉल का नाम/नंबर, प्रकार, काउंट और अवधि।
+   - सोशल मीडिया कॉल और मैसेज (todaySocialCalls, todaySocialMessages): ऐप, भेजने वाला और पूरा टेक्स्ट।
+   - सुरक्षा अलर्ट (todayAlerts): समय, प्रकार और पूरा संदेश।
 
 केवल शुद्ध HTML कोड (<!DOCTYPE html> से </html> तक) दो। कोई अतिरिक्त टेक्स्ट या \`\`\`html मत लिखो।
     `;
 
-    const html = await callGeminiWithFallback(prompt, apiKeys, model, i);
+    const html = await callGeminiWithRetry(prompt, apiKeys, model, i, 4);
     if (!html) {
-      console.log(`[FAIL] ${devName} के लिए AI HTML नहीं बन सका।`);
+      console.log(`[FAIL] ${devName} के लिए 4 राउंड के बाद भी AI HTML नहीं बन सका।`);
       continue;
     }
 
-    const subject = `🛡️ आज की रिपोर्ट (${dateLabel}): ${devName} [${id.slice(-4)}]`;
+    const subject = `🛡️ रिपोर्ट (${dateLabel}): ${devName} [${id.slice(-4)}]`;
 
-    try {
-      await transporter.sendMail({
-        from: GMAIL_USER,
-        to: recipients,
-        subject,
-        html
-      });
-      console.log(`[SUCCESS] ${devName} की आज की रिपोर्ट भेज दी गई -> ${recipients}`);
-    } catch (mailErr) {
-      console.log(`[MAIL ERROR] ${devName}:`, mailErr.message);
-    }
+    await sendMailWithRetry(
+      transporter,
+      { from: GMAIL_USER, to: recipients, subject, html },
+      devName,
+      4
+    );
 
     if (i < deviceIds.length - 1) {
       await sleep(5000);
