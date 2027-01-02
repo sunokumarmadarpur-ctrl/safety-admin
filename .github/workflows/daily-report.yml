@@ -2,19 +2,33 @@ name: Daily AI Safety Report
 
 on:
   schedule:
-    - cron: '30 18 * * *' # भारत के समय के अनुसार रोज़ रात 12:00 बजे (IST)
-  workflow_dispatch:      # कभी भी खुद से चलाने के लिए बटन
+    # रोज़ रात 12:00 AM IST (18:30 UTC) पर अपने आप चलेगा
+    - cron: '30 18 * * *'
+  workflow_dispatch: # दिन में कभी भी खुद Run workflow दबाने के लिए
 
 jobs:
   send-report:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - run: npm install nodemailer
-      - run: node report.js
+
+      - name: Install nodemailer
+        run: npm install nodemailer
+
+      - name: Run daily report script
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
+        run: node report.js
